@@ -145,5 +145,3 @@ dmypy.json
 # pytype static type analyzer
 .pytype/
 
-# Generated binding stubs
-rednose/helpers/ekf_sym_pyx.pyi
