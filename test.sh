@@ -13,6 +13,7 @@ uv sync --extra dev
 
 # *** build ***
 uv run scons -j8
+git diff --exit-code rednose/helpers/ekf_sym_pyx.pyi  # the build regenerates the committed stub
 
 # *** lint + test ***
 uv run ruff check .
