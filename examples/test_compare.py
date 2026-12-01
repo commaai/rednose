@@ -142,6 +142,51 @@ class TestCompare(unittest.TestCase):
       self.assertTrue(np.allclose(kf.filter_py.state(), kf.filter_pyx.state()))
       self.assertTrue(np.allclose(kf.filter_py.covs(), kf.filter_pyx.covs()))
 
+  def test_rts_smooth(self):
+    kf = CompareFilter(GENERATED_DIR)
+    dt = 0.1
+    ts = [0.0, 0.1, 0.2]
+    zs = [1.0, 2.0, 5.0]
+    R = kf.get_R(ObservationKind.POSITION, 1)
+
+    estimates = [
+      kf.filter_pyx.predict_and_update_batch(t, ObservationKind.POSITION, np.array([[z]]), R)
+      for t, z in zip(ts, zs)
+    ]
+    saved_posts = [(e[1].copy(), e[3].copy()) for e in estimates]
+
+    # Exact batch Gaussian posterior for the linear model x_{k+1} = F x_k + w_k, z_k = H x_k + v_k.
+    F = np.array([[1.0, dt], [0.0, 1.0]])
+    H = np.array([[1.0, 0.0]])
+    Qdt_inv = np.linalg.inv(kf.Q * dt)
+    R_inv = np.linalg.inv(R[0])
+    n, d = len(ts), 2
+    lam = np.zeros((n * d, n * d))
+    eta = np.zeros(n * d)
+    P0_inv = np.linalg.inv(np.diag(kf.initial_P_diag))
+    lam[:d, :d] += P0_inv
+    eta[:d] += P0_inv @ kf.initial_x
+    for k in range(n - 1):
+      i, j = slice(k * d, (k + 1) * d), slice((k + 1) * d, (k + 2) * d)
+      lam[i, i] += F.T @ Qdt_inv @ F
+      lam[i, j] -= F.T @ Qdt_inv
+      lam[j, i] -= Qdt_inv @ F
+      lam[j, j] += Qdt_inv
+    for k, z in enumerate(zs):
+      i = slice(k * d, (k + 1) * d)
+      lam[i, i] += H.T @ R_inv @ H
+      eta[i] += H.T @ R_inv @ np.array([z])
+    joint_cov = np.linalg.inv(lam)
+    exact_means = (joint_cov @ eta).reshape(n, d)
+    exact_covs = np.array([joint_cov[k * d:(k + 1) * d, k * d:(k + 1) * d] for k in range(n)])
+
+    smoothed_x, smoothed_P = kf.filter_pyx.rts_smooth(estimates)
+    np.testing.assert_allclose(smoothed_x, exact_means)
+    np.testing.assert_allclose(smoothed_P, exact_covs)
+    for est, (post_x, post_P) in zip(estimates, saved_posts):
+      np.testing.assert_array_equal(est[1], post_x)
+      np.testing.assert_array_equal(est[3], post_P)
+
 
 if __name__ == "__main__":
   generated_dir = sys.argv[2]

@@ -655,8 +655,8 @@ class EKF_sym():
     If the kalman state is augmented with
     old states only the main state is smoothed
     '''
-    xk_n = estimates[-1][0]
-    Pk_n = estimates[-1][2]
+    xk_n = estimates[-1][1].copy()
+    Pk_n = estimates[-1][3].copy()
     Fk_1 = np.zeros(Pk_n.shape, dtype=np.float64)
 
     states_smoothed = [xk_n]
@@ -675,14 +675,14 @@ class EKF_sym():
       d1 = self.dim_main
       d2 = self.dim_main_err
       Ck = np.linalg.solve(Pk1_k[:d2, :d2], Fk_1[:d2, :d2].dot(Pk_k[:d2, :d2].T)).T
-      xk_n = xk_k
+      xk_n = xk_k.copy()
       delta_x = np.zeros((Pk_n.shape[0], 1), dtype=np.float64)
       self.inv_err_function(xk1_k, xk1_n, delta_x)
       delta_x[:d2] = Ck.dot(delta_x[:d2])
       x_new = np.zeros((xk_n.shape[0], 1), dtype=np.float64)
       self.err_function(xk_k, delta_x, x_new)
       xk_n[:d1] = x_new[:d1, 0]
-      Pk_n = Pk_k
+      Pk_n = Pk_k.copy()
       Pk_n[:d2, :d2] = Pk_k[:d2, :d2] + Ck.dot(Pk1_n[:d2, :d2] - Pk1_k[:d2, :d2]).dot(Ck.T)
       states_smoothed.append(xk_n)
       covs_smoothed.append(Pk_n)
