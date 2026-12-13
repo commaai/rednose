@@ -167,6 +167,8 @@ void EKFSym::predict_and_update_batch(Observation& obs, bool augment, Estimate* 
   if (result) {
     result->t = obs.t;
     result->kind = obs.kind;
+    result->y.clear();
+    result->y.reserve(obs.z.size());
     result->z = obs.z;
     result->extra_args = obs.extra_args;
     result->xk1 = this->x;
