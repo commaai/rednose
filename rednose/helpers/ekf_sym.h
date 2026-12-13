@@ -69,7 +69,7 @@ private:
   std::deque<Observation> rewind(double t);
   void checkpoint(Observation& obs);
 
-  Estimate predict_and_update_batch(Observation& obs, bool augment);
+  void predict_and_update_batch(Observation& obs, bool augment, Estimate* result);
   Eigen::VectorXd update(int kind, Eigen::VectorXd z, MatrixXdr R, std::vector<double> extra_args);
 
   // stuct with linked sympy generated functions
