@@ -9,6 +9,7 @@
 #include <map>
 #include <cmath>
 #include <optional>
+#include <utility>
 
 #include <eigen3/Eigen/Dense>
 
@@ -63,9 +64,15 @@ public:
   std::optional<Estimate> predict_and_update_batch(double t, int kind, std::vector<Eigen::Map<Eigen::VectorXd>> z,
       std::vector<Eigen::Map<MatrixXdr>> R, std::vector<std::vector<double>> extra_args = {{}}, bool augment = false);
 
+  // For two single measurements without extra arguments. The caller must check
+  // each measurement width against its generated model before calling.
+  std::optional<std::pair<Estimate, Estimate>> predict_and_update_pair(Observation first, Observation second);
+
   extra_routine_t get_extra_routine(const std::string& routine);
 
 private:
+  bool rewind_if_needed(double t, std::deque<Observation>& rewound);
+  void fast_forward(std::deque<Observation>& rewound);
   std::deque<Observation> rewind(double t);
   void checkpoint(Observation& obs);
 

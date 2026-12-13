@@ -116,6 +116,18 @@ NB_MODULE(ekf_sym_pyx, m) {
       );
     }, "t"_a, "kind"_a, "z"_a, "R"_a,
        "extra_args"_a = std::vector<std::vector<double>>{{}}, "augment"_a = false)
+    .def("_predict_and_update_pair", [](EKFSym &self, double t, int kind1, nb::object z1, nb::object R1,
+                                       int kind2, nb::object z2, nb::object R2) {
+      auto single = [t](int kind, nb::object z, nb::object R) {
+        return EKFS::Observation{t, kind, nb::cast<std::vector<VectorXd>>(z), nb::cast<std::vector<MatrixXdr>>(R), {{}}};
+      };
+      auto results = self.predict_and_update_pair(single(kind1, z1, R1), single(kind2, z2, R2));
+      if (!results) return nb::make_tuple(nb::none(), nb::none());
+      auto pack = [](const EKFS::Estimate &e, nb::object z) {
+        return nb::make_tuple(e.xk1, e.xk, e.Pk1, e.Pk, e.t, e.kind, e.y, z, e.extra_args);
+      };
+      return nb::make_tuple(pack(results->first, z1), pack(results->second, z2));
+    }, "t"_a, "kind1"_a, "z1"_a, "R1"_a, "kind2"_a, "z2"_a, "R2"_a)
     .def("augment", [](EKFSym &) {
       PyErr_SetNone(PyExc_NotImplementedError);
       throw nb::python_error();
