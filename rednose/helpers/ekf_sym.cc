@@ -1,3 +1,5 @@
+#include <utility>
+
 #include "ekf_sym.h"
 #include "logger/logger.h"
 
@@ -105,11 +107,12 @@ std::optional<Estimate> EKFSym::predict_and_update_batch(double t, int kind, std
     obs.R.push_back(Ri);
   }
 
-  std::optional<Estimate> res = std::make_optional(this->predict_and_update_batch(obs, augment));
+  Estimate res;
+  this->predict_and_update_batch(obs, augment, &res);
 
-  // optional fast forward
+  // Fast-forward updates the filter and rewind history without saving intermediate estimates.
   while (!rewound.empty()) {
-    this->predict_and_update_batch(rewound.front(), false);
+    this->predict_and_update_batch(rewound.front(), false, nullptr);
     rewound.pop_front();
   }
 
@@ -155,33 +158,39 @@ void EKFSym::checkpoint(Observation& obs) {
   }
 }
 
-Estimate EKFSym::predict_and_update_batch(Observation& obs, bool augment) {
+void EKFSym::predict_and_update_batch(Observation& obs, bool augment, Estimate* result) {
   assert(obs.z.size() == obs.R.size());
   assert(obs.z.size() == obs.extra_args.size());
 
   this->predict(obs.t);
 
-  Estimate res;
-  res.t = obs.t;
-  res.kind = obs.kind;
-  res.z = obs.z;
-  res.extra_args = obs.extra_args;
-  res.xk1 = this->x;
-  res.Pk1 = this->P;
+  if (result) {
+    result->t = obs.t;
+    result->kind = obs.kind;
+    result->y.clear();
+    result->y.reserve(obs.z.size());
+    result->z = obs.z;
+    result->extra_args = obs.extra_args;
+    result->xk1 = this->x;
+    result->Pk1 = this->P;
+  }
 
   // update batch
-  std::vector<VectorXd> y;
   for (int i = 0; i < obs.z.size(); i++) {
     assert(obs.z[i].rows() == obs.R[i].rows());
     assert(obs.z[i].rows() == obs.R[i].cols());
 
     // update state
-    y.push_back(this->update(obs.kind, obs.z[i], obs.R[i], obs.extra_args[i]));
+    auto y = this->update(obs.kind, obs.z[i], obs.R[i], obs.extra_args[i]);
+    if (result) {
+      result->y.push_back(std::move(y));
+    }
   }
 
-  res.xk = this->x;
-  res.Pk = this->P;
-  res.y = y;
+  if (result) {
+    result->xk = this->x;
+    result->Pk = this->P;
+  }
 
   assert(!augment); // TODO
   // if (augment) {
@@ -189,8 +198,6 @@ Estimate EKFSym::predict_and_update_batch(Observation& obs, bool augment) {
   // }
 
   this->checkpoint(obs);
-
-  return res;
 }
 
 void EKFSym::predict(double t) {
