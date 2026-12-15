@@ -147,8 +147,9 @@ class TestCompare(unittest.TestCase):
       ref = [single.predict_and_update_batch(t, k, z, R) for z in (z1, z2)]
       actual = paired._predict_and_update_pair(t, k, z1, R, k, z2, R)
       for left, right in zip(ref, actual, strict=True):
-        self.assertEqual(left is None, right is None)
-        if left is not None:
+        if left is None or right is None:
+          self.assertIs(left, right)
+        else:
           for a, b in zip(left, right, strict=True):
             np.testing.assert_array_equal(a, b)
       same()

@@ -117,7 +117,8 @@ NB_MODULE(ekf_sym_pyx, m) {
     }, "t"_a, "kind"_a, "z"_a, "R"_a,
        "extra_args"_a = std::vector<std::vector<double>>{{}}, "augment"_a = false)
     .def("_predict_and_update_pair", [](EKFSym &self, double t, int kind1, nb::object z1, nb::object R1,
-                                       int kind2, nb::object z2, nb::object R2) {
+                                       int kind2, nb::object z2, nb::object R2)
+      -> nb::typed<nb::tuple, std::optional<nb::tuple>, std::optional<nb::tuple>> {
       auto single = [t](int kind, nb::object z, nb::object R) {
         return EKFS::Observation{t, kind, nb::cast<std::vector<VectorXd>>(z), nb::cast<std::vector<MatrixXdr>>(R), {{}}};
       };
