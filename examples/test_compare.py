@@ -107,6 +107,81 @@ class TestCompare(unittest.TestCase):
     kf.filter_py.init_state(CompareFilter.initial_x, np.eye(2), None)
     self.assertTrue(np.isnan(kf.filter_py.get_filter_time()))
 
+  def test_late_estimate_and_replayed_state(self):
+    ordered = CompareFilter(GENERATED_DIR).filter_py
+    delayed = CompareFilter(GENERATED_DIR).filter_py
+
+    def observe(kf, t, values):
+      z = np.asarray(values, dtype=np.float64).reshape(-1, 1)
+      R = np.full((len(z), 1, 1), 0.01)
+      return kf.predict_and_update_batch(t, ObservationKind.POSITION, z, R, [[] for _ in values])
+
+    for kf in (ordered, delayed):
+      observe(kf, 0., [0.])
+    observe(delayed, 0.3, [4., 5.])
+    for values in ([1., 2.], [3.]):
+      # A second observation at the same time must also see the first checkpoint.
+      expected = observe(ordered, 0.1, values)
+      actual = observe(delayed, 0.1, values)
+      self.assertIsNotNone(actual)
+      for a, b in zip(actual, expected, strict=True):
+        np.testing.assert_array_equal(a, b)
+
+    observe(ordered, 0.3, [4., 5.])
+    self.assertEqual(delayed.get_filter_time(), ordered.get_filter_time())
+    np.testing.assert_array_equal(delayed.state(), ordered.state())
+    np.testing.assert_array_equal(delayed.covs(), ordered.covs())
+
+  def test_paired_observations(self):
+    single = CompareFilter(GENERATED_DIR).filter_py
+    paired = CompareFilter(GENERATED_DIR).filter_py
+    k = ObservationKind.POSITION
+    z1, z2, R = np.array([[1.]]), np.array([[2.]]), np.array([[[0.01]]])
+
+    def same():
+      self.assertEqual(single.get_filter_time(), paired.get_filter_time())
+      self.assertEqual(single.state().tobytes(), paired.state().tobytes())
+      self.assertEqual(single.covs().tobytes(), paired.covs().tobytes())
+
+    def check(t):
+      ref = [single.predict_and_update_batch(t, k, z, R) for z in (z1, z2)]
+      actual = paired._predict_and_update_pair(t, k, z1, R, k, z2, R)
+      for left, right in zip(ref, actual, strict=True):
+        if left is None or right is None:
+          self.assertIs(left, right)
+        else:
+          for a, b in zip(left, right, strict=True):
+            np.testing.assert_array_equal(a, b)
+      same()
+
+    check(0.)
+    check(0.1)
+    for t in (0.3, 0.6, 0.9):
+      for f in (single, paired):
+        f.predict_and_update_batch(t, k, z1, R)
+    check(0.2)
+    check(0.2)
+    check(0.15)
+    check(1.5)
+    check(0.45)  # too old, even though retained
+    check(0.5)  # exact age boundary
+    for f in (single, paired):
+      f.init_state(CompareFilter.initial_x, np.eye(2), None)
+      for i in range(513):
+        f.predict_and_update_batch(i / 1024, k, z1, R)
+    check(0.)  # evicted
+    check(1 / 1024)  # 511 strictly later checkpoints
+    check(3 / 1024)
+    check(0.6)
+    for t in (np.nan, np.inf, -np.inf):
+      with self.assertRaises(ValueError):
+        paired._predict_and_update_pair(t, k, z1, R, k, z2, R)
+    with self.assertRaises(ValueError):
+      paired._predict_and_update_pair(0.55, k, z1, R, k, z2, np.zeros((1, 2, 2)))
+    with self.assertRaises(ValueError):
+      paired._predict_and_update_pair(0.55, k, z1, R, -1, z2, R)
+    same()
+
   def test_compare(self):
     np.random.seed(0)
 

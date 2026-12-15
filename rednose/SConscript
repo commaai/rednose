@@ -28,7 +28,7 @@ rednose_python_stub = envNanobind.Command(
   "helpers/ekf_sym_pyx.pyi",
   rednose_python,
   [[sys.executable, "-m", "nanobind.stubgen", "-i", Dir("#").abspath,
-   "-m", "rednose.helpers.ekf_sym_pyx", "-o", "$TARGET", "-q"]],
+   "-m", "rednose.helpers.ekf_sym_pyx", "-o", "$TARGET", "-q", "--include-private"]],
 )
 
 Export('rednose', 'rednose_python')

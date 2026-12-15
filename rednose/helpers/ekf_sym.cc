@@ -1,3 +1,6 @@
+#include <stdexcept>
+#include <utility>
+
 #include "ekf_sym.h"
 #include "logger/logger.h"
 
@@ -83,16 +86,8 @@ void EKFSym::set_global(std::string global_var, double val) {
 std::optional<Estimate> EKFSym::predict_and_update_batch(double t, int kind, std::vector<Map<VectorXd>> z_map,
     std::vector<Map<MatrixXdr>> R_map, std::vector<std::vector<double>> extra_args, bool augment)
 {
-  // TODO handle rewinding at this level
-
   std::deque<Observation> rewound;
-  if (!std::isnan(this->filter_time) && t < this->filter_time) {
-    if (this->rewind_t.empty() || t < this->rewind_t.front() || t < this->rewind_t.back() - this->max_rewind_age) {
-      LOGD("observation too old at %f with filter at %f, ignoring!", t, this->filter_time);
-      return std::nullopt;
-    }
-    rewound = this->rewind(t);
-  }
+  if (!this->rewind_if_needed(t, rewound)) return std::nullopt;
 
   Observation obs;
   obs.t = t;
@@ -105,15 +100,52 @@ std::optional<Estimate> EKFSym::predict_and_update_batch(double t, int kind, std
     obs.R.push_back(Ri);
   }
 
-  std::optional<Estimate> res = std::make_optional(this->predict_and_update_batch(obs, augment));
+  Estimate res;
+  this->predict_and_update_batch(obs, augment, &res);
 
-  // optional fast forward
+  this->fast_forward(rewound);
+  return res;
+}
+
+// Two corrections at the same time share the same strictly newer history.
+// Preserve both estimates and checkpoints, including the second zero-dt prediction.
+std::optional<std::pair<Estimate, Estimate>> EKFSym::predict_and_update_pair(Observation first, Observation second) {
+  auto supported = [this](const Observation& obs) {
+    return ekf->updates.count(obs.kind) && !ekf->Hes.count(obs.kind) &&
+           obs.extra_args.size() == 1 && obs.extra_args[0].empty() &&
+           obs.z.size() == 1 && obs.R.size() == 1 && obs.z[0].size() > 0 &&
+           obs.R[0].rows() == obs.z[0].size() && obs.R[0].cols() == obs.z[0].size();
+  };
+  if (msckf || !std::isfinite(first.t) || first.t != second.t || !supported(first) || !supported(second)) {
+    throw std::invalid_argument("expected two supported observations at the same time");
+  }
+  std::deque<Observation> rewound;
+  if (!this->rewind_if_needed(first.t, rewound)) return std::nullopt;
+
+  std::pair<Estimate, Estimate> results;
+  this->predict_and_update_batch(first, false, &results.first);
+  this->predict_and_update_batch(second, false, &results.second);
+  this->fast_forward(rewound);
+  return results;
+}
+
+bool EKFSym::rewind_if_needed(double t, std::deque<Observation>& rewound) {
+  if (!std::isnan(this->filter_time) && t < this->filter_time) {
+    if (this->rewind_t.empty() || t < this->rewind_t.front() || t < this->rewind_t.back() - this->max_rewind_age) {
+      LOGD("observation too old at %f with filter at %f, ignoring!", t, this->filter_time);
+      return false;
+    }
+    rewound = this->rewind(t);
+  }
+  return true;
+}
+
+void EKFSym::fast_forward(std::deque<Observation>& rewound) {
+  // Fast-forward updates the filter and rewind history without saving intermediate estimates.
   while (!rewound.empty()) {
-    this->predict_and_update_batch(rewound.front(), false);
+    this->predict_and_update_batch(rewound.front(), false, nullptr);
     rewound.pop_front();
   }
-
-  return res;
 }
 
 void EKFSym::reset_rewind() {
@@ -155,33 +187,39 @@ void EKFSym::checkpoint(Observation& obs) {
   }
 }
 
-Estimate EKFSym::predict_and_update_batch(Observation& obs, bool augment) {
+void EKFSym::predict_and_update_batch(Observation& obs, bool augment, Estimate* result) {
   assert(obs.z.size() == obs.R.size());
   assert(obs.z.size() == obs.extra_args.size());
 
   this->predict(obs.t);
 
-  Estimate res;
-  res.t = obs.t;
-  res.kind = obs.kind;
-  res.z = obs.z;
-  res.extra_args = obs.extra_args;
-  res.xk1 = this->x;
-  res.Pk1 = this->P;
+  if (result) {
+    result->t = obs.t;
+    result->kind = obs.kind;
+    result->y.clear();
+    result->y.reserve(obs.z.size());
+    result->z = obs.z;
+    result->extra_args = obs.extra_args;
+    result->xk1 = this->x;
+    result->Pk1 = this->P;
+  }
 
   // update batch
-  std::vector<VectorXd> y;
   for (int i = 0; i < obs.z.size(); i++) {
     assert(obs.z[i].rows() == obs.R[i].rows());
     assert(obs.z[i].rows() == obs.R[i].cols());
 
     // update state
-    y.push_back(this->update(obs.kind, obs.z[i], obs.R[i], obs.extra_args[i]));
+    auto y = this->update(obs.kind, obs.z[i], obs.R[i], obs.extra_args[i]);
+    if (result) {
+      result->y.push_back(std::move(y));
+    }
   }
 
-  res.xk = this->x;
-  res.Pk = this->P;
-  res.y = y;
+  if (result) {
+    result->xk = this->x;
+    result->Pk = this->P;
+  }
 
   assert(!augment); // TODO
   // if (augment) {
@@ -189,8 +227,6 @@ Estimate EKFSym::predict_and_update_batch(Observation& obs, bool augment) {
   // }
 
   this->checkpoint(obs);
-
-  return res;
 }
 
 void EKFSym::predict(double t) {
