@@ -1,3 +1,5 @@
+#include <Python.h>  // must come before standard headers
+
 #include <limits>
 #include <new>
 
