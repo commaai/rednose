@@ -107,6 +107,31 @@ class TestCompare(unittest.TestCase):
     kf.filter_py.init_state(CompareFilter.initial_x, np.eye(2), None)
     self.assertTrue(np.isnan(kf.filter_py.get_filter_time()))
 
+  def test_late_estimate_and_replayed_state(self):
+    ordered = CompareFilter(GENERATED_DIR).filter_py
+    delayed = CompareFilter(GENERATED_DIR).filter_py
+
+    def observe(kf, t, values):
+      z = np.asarray(values, dtype=np.float64).reshape(-1, 1)
+      R = np.full((len(z), 1, 1), 0.01)
+      return kf.predict_and_update_batch(t, ObservationKind.POSITION, z, R, [[] for _ in values])
+
+    for kf in (ordered, delayed):
+      observe(kf, 0., [0.])
+    observe(delayed, 0.3, [4., 5.])
+    for values in ([1., 2.], [3.]):
+      # A second observation at the same time must also see the first checkpoint.
+      expected = observe(ordered, 0.1, values)
+      actual = observe(delayed, 0.1, values)
+      self.assertIsNotNone(actual)
+      for a, b in zip(actual, expected, strict=True):
+        np.testing.assert_array_equal(a, b)
+
+    observe(ordered, 0.3, [4., 5.])
+    self.assertEqual(delayed.get_filter_time(), ordered.get_filter_time())
+    np.testing.assert_array_equal(delayed.state(), ordered.state())
+    np.testing.assert_array_equal(delayed.covs(), ordered.covs())
+
   def test_compare(self):
     np.random.seed(0)
 
